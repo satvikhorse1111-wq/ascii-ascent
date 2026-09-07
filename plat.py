@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import Literal, Optional, Callable
 from collections.abc import Iterable
+from collections import deque
 from clear import clear
 from time import perf_counter, sleep
 from enum import Flag, Enum, auto
-from random import sample, random
+from random import sample, random, randint
 from functools import partial, wraps
-from itertools import cycle
+from itertools import cycle, pairwise
 from utils import PerlinNoise, IOUtils
 from sys import stdout
 from maps import (GameMap, MultiMap, LevelData, C, FrozenC, Coordinates,
@@ -257,6 +258,10 @@ class ExecutionFrame:
 
     alive: AliveCode
     coords: Coordinates
+
+    def __iter__(self):
+
+        return iter((self.alive, self.coords))
 
     def freeze(self):
         self.coords = self.coords.as_frozen()
@@ -517,12 +522,18 @@ class PlatformerMap:
     background which the icon is placed on top of. This is
     useful when the icon is cleared and moved every tick.
 
+    The other map that is provided is the original map, which is the exact
+    map sent to the platformer. It never gets changed during the runtime
+    of the platformer.
+
     Additionally, the class contains in-built control for
     countdown blocks, platforms, locks, and asterisks."""
 
-    __slots__ = ("both", "countdown_gen", "platform_gen")
+    __slots__ = ("both", "countdown_gen", "platform_gen", "original")
 
     def __init__(self, game_map: GameMap):
+
+        self.original = game_map.copy()
 
         self.both = MultiMap(game_map.copy(), game_map.copy())
 
@@ -2447,7 +2458,7 @@ class Solution:
 
     """Used in the depth-first search algorithm for evaluating whether
     a map is possible. Once a path reaches the finish in a level,
-    as the algorithm traces back the path it took, each frame
+    as the algorithm traces back the path it took, each snapshot
     is appended to a Solution object, which acts like a stack.
     If no path to the finish is found, an empty (falsy)
     Solution object is returned by the algorithm. See:
@@ -2455,37 +2466,37 @@ class Solution:
 
     In debug mode in MapGenerator, a solution can be 'ran'.
     This consists of reversing the order of the solution (since
-    the algorithm backtracked and put the frames in reverse order).
-    Then, each frame is presented, and the user can flip through
-    the frames using [ENTER].
+    the algorithm backtracked and put the snapshots in reverse order).
+    Then, each snapshot is presented, and the user can flip through
+    the snapshots using [ENTER].
     """
 
     def __init__(self):
 
-        self.frames = []
+        self.snapshots = []
 
-    def append(self, game_map: GameMap):
+    def append(self, snapshot: GameMap):
 
-        """Appends a frame (in the form of a GameMap object)
+        """Appends a snapshot (in the form of a GameMap object)
         to the front of the stack."""
 
-        self.frames.append(game_map)
+        self.snapshots.append(snapshot)
 
     def __bool__(self):
 
         """Returns whether the stack is not empty."""
 
-        return bool(self.frames)
+        return bool(self.snapshots)
 
     def run(self):
 
-        """Presents each frame in reversed order, from the starting
+        """Presents each snapshot in reversed order, from the starting
         point to the finish point."""
 
-        for i in reversed(self.frames):
+        for snapshot in reversed(self.snapshots):
 
             clear()
-            stdout.write(str(i))
+            stdout.write(str(snapshot))
             IOUtils.input("Press [ENTER] to continue: ")
 
         clear()
@@ -2495,185 +2506,165 @@ class GenerationParameters:
 
     stretch: float=1
     spikes: int=8
-    mode: Literal[1, 2]=1
-    asterisks: int=1
+    asterisks: int=0
 
     def __iter__(self):
 
         return iter(astuple(self))
 
-    @classmethod
-    def from_mode(cls, mode: Literal[1, 2]):
+class MapGenerator:
 
-        if mode == 1:
-            return cls(1, 8, 1, 0)
-        elif mode == 2:
-            return cls(1, 8, 2, 10)
-
-    @property
-    def level(self):
-        return int((self.stretch - 1) * 10) + 1
-
-    def __next__(self):
-
-        stretch = self.stretch + 0.1
-        spikes = min(self.spikes + 1, Constants.X_LEN // 2)
-
-        if self.mode == 2:
-            asterisks = min(self.asterisks + 1, Constants.X_LEN // 2)
-        else:
-            asterisks = self.asterisks
-
-        return type(self)(stretch, spikes, self.mode, asterisks)
-
-class _MapGenerator:
-
-    """Creates a (not necessarily possible) map using
-    generation parameters."""
+    """Creates a (not necessarily possible) map, taking
+    into account generation and movement parameters when
+    building the random map."""
 
     def __init__(
             self,
             parameters: GenerationParameters,
+            movement: MovementParameters,
             x_len: int=Constants.X_LEN,
             y_len: int=Constants.Y_LEN
     ):
 
         self.parameters = parameters
+        self.movement = movement
 
         self.x_len = x_len
         self.y_len = y_len
 
-    def create_ground(self):
+    def _ordered_partition_bounded(self, s: int, n: int) -> list[int]:
+
+        """Creates a random ordered partition of a number
+        s, where no number in the partition exceeds n."""
+
+        partition = []
+
+        partition_sum = 0
+
+        while partition_sum < s:
+
+            p = min(randint(1, n), s - partition_sum)
+
+            partition_sum += p
+            partition.append(p)
+
+        return partition
+
+    def _ordered_partition(self, s: int, n: int) -> list[int]:
+
+        """Creates a random ordered partition of a number
+        s into n numbers using stars and bars."""
+
+        t = s - n
+
+        partition = []
+
+        # Stars and bars
+        bars = sorted(sample(range(1, t + n), n - 1))
+
+        # Get stars
+        bars = [0] + bars + [t + n]
+        partition = [y - x for x, y in pairwise(bars)]
+
+        return partition
+
+    def spike_seq(self) -> Iterator[Literal[0, 1]]:
+
+        """Generates a sequence of spikes, such that every sequence of
+        spikes can be jumped over given the movement parameters.
+        In other words, there is no range of spikes of length more than
+        self.movement.FAST_X - 1. This function is a generator which
+        yields zeroes and ones, dictating the sequence of spikes
+        efficiently to the generation function."""
+
+        spikes = self.parameters.spikes
+
+        spikes_dist = self._ordered_partition_bounded(spikes, self.movement.FAST_X - 1)
+
+        n = len(spikes_dist)
+
+        start = randint(1, self.x_len - spikes - n)
+        gaps = self._ordered_partition(self.x_len - start - spikes, n)
+
+        for _ in range(start):
+            yield 0
+
+        for i, j in zip(spikes_dist, gaps):
+
+            for _ in range(i):
+                yield 1
+            for _ in range(j):
+                yield 0
+
+    def generate(self):
+
+        """Generates ground terrain centered on y-level 4 using the Perlin
+        noise algorithm. The steepness of the terrain generated is controlled
+        by the stretch parameter in self.parameters. The function then
+        places spikes on top of this terrain."""
 
         game_map = GameMap.solid(" ", length=self.x_len, width=self.y_len)
 
         y_level = 4
         noise_gen = PerlinNoise()
+        spike_gen = self.spike_seq()
+
+        asterisks = sample(range(self.x_len), self.parameters.asterisks) if self.parameters.asterisks > 0 else []
+        asterisks = set(asterisks)
+
+        heights = deque(maxlen=self.movement.FAST_X)
 
         for x in range(self.x_len):
 
-            noise_value = noise_gen.noise(x + random(), y_level + random())
-            height = int(y_level + (val * self.parameters.stretch))
+            noise_value = noise_gen.noise(x * 0.12, y_level)
+            height = int(y_level + (noise_value * self.parameters.stretch))
+            height = max(1, min(height, self.y_len - 2))
+
+            reachable = max(heights, default=height) + self.movement.Y
+            height = min(height, reachable)
+
+            heights.append(height)
 
             for y in range(height):
                 game_map[C(x, y)] = "#"
 
-        return game_map
+            if x == 3:
+                game_map[C(x, height)] = "S"
+                start = C(x, height)
+                next(spike_gen)
+                continue
+            if x == self.x_len - 2:
+                game_map[C(x, height)] = "F"
+                next(spike_gen)
+                continue
 
-    def generate(self):
+            spike = next(spike_gen)
 
-        """Creates a map based on parameters that may or may
-        not be impossible. It uses Perlin Noise along a line
-        to get smooth, continuous up and downs. These values
-        are then augmented and plotted on the map relative
-        to the line y=4. The ground is filled below, and
-        spikes/asterisks may be added on top."""
+            game_map[C(x, height)] = "x" if spike else " "
+            game_map[C(x, height + spike)] = "*" if x in asterisks else " "
 
-        game_map = self.create_ground()
+        return game_map, start
 
-        def check_seq(lst, i, length=4) -> bool:
+@dataclass(frozen=True, slots=True)
+class Node:
 
-            val = lst[i]
-            seq = True
+    position: FrozenC
+    asterisks: frozenset[FrozenC]
 
-            for j in range(1, length):
-                if lst[i+j] != val + j:
-                    seq = False
-
-            return seq
-
-        def vertical():
-            return range(Constants.Y_LEN - 1, 0, -1)
-
-        def down(coord):
-
-            return coord.adj("s", 1)
-
-        while True:
-            spike_indices = sorted(sample(range(Constants.X_LEN), k=self.e.spikes))
-            for i in range(self.e.spikes - 3):
-                if check_seq(spike_indices, i):
-                    continue
-            break
-
-        for x in spike_indices:
-            if x not in {3, Constants.X_LEN - 2}:
-                for y in vertical():
-                    coord = C(x, y)
-
-                    if game_map[down(coord)] == "#":
-                        game_map[coord] = "x"
-                        break
-
-        if self.e.mode == 2:
-            ast_indices = sample(range(Constants.X_LEN), k=self.e.asterisks)
-            for x in ast_indices:
-                if x not in {3, Constants.X_LEN - 2}:
-                    for y in vertical():
-                        coord = C(x, y)
-
-                        if game_map[down(coord)] in MapCharset("#x"):
-                            game_map[coord] = "*"
-                            break
-
-        for y in vertical():
-            coord = C(3, y)
-
-            if game_map[down(coord)] == "#":
-                game_map[coord] = "S"
-                start = coord
-                break
-
-        else:
-            start = C(3, 0)
-
-        for y in vertical():
-            coord = C(Constants.X_LEN - 2, y)
-
-            if game_map[down(coord)] == "#":
-                game_map[coord] = "F"
-                finish = coord
-                break
-        else:
-            finish = C(Constants.X_LEN - 2, 0)
-
-        return game_map.copy(), start, finish
-
-
-
-class MapGenerator:
-
-    """A class that creates a random map using generation parameters,
-    and then verifies that the map is possible using a depth-first
-    search algorithm. The main method, generate_map, creates
-    maps and tests them until it finds a possible map.
-
-    In order to verify maps, MapGenerator uses an Endless object
-    to play moves. This means that the Endless object has two
-    distinct lifetimes: MapGenerator using it to verify whether
-    a level is possible, and the player playing the level.
-    To cleanly separate these two lifetimes, MapGenerator
-    is built as a context manager that sets up the Endless
-    object for the computer to play and cleans up afterward."""
+class MapValidator:
 
     __slots__ = (
         "e",
-        "debug",
-        "_POSSIBLE_MOVES"
+        "POSSIBLE_MOVES",
+        "move"
     )
 
-    def __init__(self, endless: Endless, debug: bool=False):
-
-        """The attribute self.e is used to refer to the original
-        Endless object that is being used to test out the map.
-        This object also contains the generation parameters.
-        Once a map with a solution is generated, if debug is set to
-        True, the frames in the solution will play out."""
+    def __init__(self, endless: Endless, move: MovementParameters):
 
         self.e = endless
-        self.debug = debug
+        self.move = move
 
-        self._POSSIBLE_MOVES = [
+        self.POSSIBLE_MOVES = [
             "wd",
             "d'",
             "d",
@@ -2687,240 +2678,15 @@ class MapGenerator:
             "a"
         ]
 
-        if self.e.mode == 1:
-            self._POSSIBLE_MOVES.remove("")
-
-    def _generate_rough_map(self):
-
-        """Creates a map based on parameters that may or may
-        not be impossible. It uses Perlin Noise along a line
-        to get subtle up and downs. These values are then augmented
-        and plotted on the map relative to the line y=4.
-        The ground is filled below, and spikes/asterisks may
-        be added on top."""
-
-        game_map = GameMap.solid(" ")
-
-        def perlin():
-
-            y = 4
-            char = "#"
-
-            noise = PerlinNoise()
-
-            vals = []
-            for x in range(Constants.X_LEN):
-
-                val = noise.noise(x + random(), y + random())
-                relative_val = y + (val * self.e.stretch)
-                vals.append(int(relative_val))
-
-            for x, i in enumerate(vals):
-                for new_y in range(i, -1, -1):
-                    if new_y >= 0:
-                        game_map[C(x, new_y)] = char
-
-        perlin()
-
-        def check_seq(lst, i, length=4) -> bool:
-
-            val = lst[i]
-            seq = True
-
-            for j in range(1, length):
-                if lst[i+j] != val + j:
-                    seq = False
-
-            return seq
-
-        def vertical():
-            return range(Constants.Y_LEN - 1, 0, -1)
-
-        def down(coord):
-
-            return coord.adj("s", 1)
-
-        while True:
-            spike_indices = sorted(sample(range(Constants.X_LEN), k=self.e.spikes))
-            for i in range(self.e.spikes - 3):
-                if check_seq(spike_indices, i):
-                    continue
-            break
-
-        for x in spike_indices:
-            if x not in {3, Constants.X_LEN - 2}:
-                for y in vertical():
-                    coord = C(x, y)
-
-                    if game_map[down(coord)] == "#":
-                        game_map[coord] = "x"
-                        break
-
-        if self.e.mode == 2:
-            ast_indices = sample(range(Constants.X_LEN), k=self.e.asterisks)
-            for x in ast_indices:
-                if x not in {3, Constants.X_LEN - 2}:
-                    for y in vertical():
-                        coord = C(x, y)
-
-                        if game_map[down(coord)] in MapCharset("#x"):
-                            game_map[coord] = "*"
-                            break
-
-        for y in vertical():
-            coord = C(3, y)
-
-            if game_map[down(coord)] == "#":
-                game_map[coord] = "S"
-                start = coord
-                break
-
-        else:
-            start = C(3, 0)
-
-        for y in vertical():
-            coord = C(Constants.X_LEN - 2, y)
-
-            if game_map[down(coord)] == "#":
-                game_map[coord] = "F"
-                finish = coord
-                break
-        else:
-            finish = C(Constants.X_LEN - 2, 0)
-
-        return game_map.copy(), start, finish
-
-    def _swap(self, coords):
-
-        self.e.frame.coords, coords = coords, self.e.frame.coords
-
-    def _new_frame(self, move, coords) -> ExecutionFrame:
-
-        coords = coords.as_normal()
-
-        self._swap(coords)
-        frame = self.e._progress(move)
-        self._swap(coords)
-
-        return frame
-
-    def _is_valid_move(self, move: str, coords: Coordinates):
-
-        """Returns the death status and new coordinates
-        based on a move from a current coordinate."""
-
-        frame = self._new_frame(move, coords)
-
-        if frame.alive == AliveCode.DEAD:
-            return ExecutionFrame(AliveCode.DEAD, frame.coords.as_frozen())
-
-        frame.freeze()
-
-        return frame
-
-    def _is_possible_map(self, game_map, current, finish,
-                         visited: set[C] | None=None, solution: Solution | None=None):
-
-        """Recursive function to determine if a function is
-        possible. Starting from start, it plays all combinations
-        of jumps until it finds one that goes from start to finish."""
-
-        if visited is None:
-            visited = set([current.as_frozen()])
-        if solution is None:
-            solution = Solution()
-
-        for move in self._POSSIBLE_MOVES:
-            frame = self._is_valid_move(move, current)
-            f = frame.coords
-
-            if frame.alive == AliveCode.DEAD or f in visited:
-
-                # Stop recursion. Dead or in cycle.
-                continue
-
-            elif f == finish.as_frozen():
-
-                # Reached finish, terminate search.
-                frame = game_map.copy()
-                frame[current] = self.e.icon
-                solution.append(frame)
-
-                return solution
-
-            else:
-
-                visited.add(f)
-                new_result = self._is_possible_map(game_map, frame.coords,
-                                                   finish, visited, solution)
-
-                if new_result: # Reached finish later in recursion.
-
-                    frame = game_map.copy()
-                    frame[current] = self.e.icon
-                    solution.append(frame)
-
-                    return solution
-
-        return Solution() # Empty solution, map is not possible
-
-    def _level_data_from_map(self, new_map: GameMap):
-
-        title = f"Stage {self.e.level}"
-
-        return LevelData(
-            title=title,
-            map=new_map.copy(),
-            info=MemoryEfficientInfoMsgs()
-        )
-
-    def generate_map(self):
-
-        """Generates a possible map and returns the map."""
-
-        total_iterations = 0
-
-        # total_iterations mod 500
-        local_iterations = 0
-
-        while True:
-
-            total_iterations += 1
-            local_iterations += 1
-
-            data = self._generate_rough_map()
-
-            new_map, self.e.frame.coords, *_ = data
-
-            self._populate_attrs_with_map(new_map)
-
-            solution = self._is_possible_map(*data)
-
-            if solution:
-
-                if self.debug:
-                    solution.run()
-
-                new_data = self._level_data_from_map(new_map)
-
-                return new_data
-
-            if total_iterations == 1_000:
-                stdout.write(
-                    "Hang on tight! We're working on getting the map for you!\n")
-
-            if local_iterations == 500:
-                local_iterations = 0
-                self.e.parameters.stretch -= 0.1 # Make generation easier
-
-    def _populate_attrs_with_map(self, new_map):
-
-        if new_map is not None:
-            self.e.maps = PlatformerMap(new_map)
-            self.e.locks = Locks(new_map)
-            self.e.portals = Portals(new_map)
+        if self.e.parameters.asterisks == 0:
+            self.POSSIBLE_MOVES.remove("")
 
     def __enter__(self):
+
+        """Sets up an Endless object in order to test whether
+        maps are possible using it. This involves setting
+        key attributes such as movement parameters and
+        stepped_on which are needed for playing maps."""
 
         self.e.frame = ExecutionFrame(AliveCode.ALIVE, C(0, 0))
 
@@ -2931,11 +2697,14 @@ class MapGenerator:
         self.e.down = True
         self.e.gravity_changed = False
 
-        self.e.move = MovementParameters()
-
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(self, exc_type, exc_val, exc_tb):
+
+        """Completely gets rid of any attributes
+        that Endless had during the map validation
+        process to prepare for the user to play
+        the Endless level."""
 
         for attr in Platformer.__slots__:
 
@@ -2944,35 +2713,123 @@ class MapGenerator:
             except AttributeError:
                 continue
 
-class MapValidator:
+    def _set(self, game_map: GameMap):
 
-    ...
+        """Sets up the Endless object to play
+        a map that was generated."""
 
-class Endless(Platformer):
+        self.e.maps = PlatformerMap(game_map)
+        self.e.locks = Locks(game_map)
+        self.e.portals = Portals(game_map)
+        self.e.stepped_on = Asterisks()
+
+    def _next_node(self, move: str, node: Node):
+
+        self.e.frame = ExecutionFrame(AliveCode.ALIVE, node.position)
+
+        for coord in self.e.maps.original.find("*"):
+            self.e.maps.both[coord] = "*" if coord in node.asterisks else " "
+
+        self.e.stepped_on.populate(self.e, self.e.frame)
+
+        alive, coords = self.e._progress(move)
+        return Node(coords.as_frozen(), frozenset(self.e.maps.default.find("*"))), alive
+
+    def _map_from_node(self, node: Node):
+
+        snapshot = self.e.maps.default.copy()
+
+        for coord in self.e.maps.original.find("*"):
+            snapshot[coord] = "*" if coord in node.asterisks else " "
+
+        return snapshot
+
+    def _is_possible_map(
+            self,
+            node: Node,
+            visited: set[Node] | None=None,
+            solution: Solution | None=None,
+    ):
+
+        if visited is None:
+            visited = {node}
+        if solution is None:
+            solution = Solution()
+
+        if len(visited) >= 200:
+            return Solution()
+
+        for move in self.POSSIBLE_MOVES:
+
+            new_node, alive = self._next_node(move, node)
+
+            if alive == AliveCode.DEAD or new_node in visited:
+                continue
+
+            elif alive == AliveCode.WON:
+
+                snapshot = self._map_from_node(node)
+                snapshot[node.position] = self.e.icon
+
+                solution.append(snapshot)
+                return solution
+
+            else:
+                visited.add(new_node)
+                solution = self._is_possible_map(new_node, visited, solution)
+
+                if solution:
+
+                    snapshot = self._map_from_node(node)
+                    snapshot[node.position] = self.e.icon
+
+                    solution.append(snapshot)
+                    return solution
+
+        return Solution()
+
+    def solution(self, game_map: GameMap, start: C):
+
+        self._set(game_map)
+        return self._is_possible_map(Node(start.as_frozen(), frozenset(game_map.find("*"))))
+
+class RandomPlatformer(Platformer):
 
     __slots__ = (
         "parameters",
-        "debug_speed"
     )
 
     def __init__(self,
                  parameters: GenerationParameters, *,
-                 icon: str="O", debug: Debug=Debug.NONE,
-                 _level_data: bool=None, display_coords: bool=False,
-                 display_percentage: bool=True
-                 ):
+                 title: str, icon: str="O", debug: Debug=Debug.NONE,
+                 _level_data: LevelData | None=None, display_coords: bool=False,
+                 display_percentage: bool=True):
 
         self.parameters = parameters
 
         self.icon = icon
-        self.debug_speed = debug_speed
+        self.debug = debug
         self.display_coords = display_coords
         self.display_percentage = display_percentage
+        self.move = MovementParameters()
 
         if _level_data is None:
 
-            with MapGenerator(self, debug=bool(debug)) as gen:
-                data = gen.generate_map()
+            map_gen = MapGenerator(parameters, self.move)
+
+            with MapValidator(self, self.move) as validator:
+                while True:
+
+                    game_map, start = map_gen.generate()
+                    solution = validator.solution(game_map, start)
+
+                    if solution:
+                        data = LevelData(map=game_map, title=title)
+
+                        if debug:
+                            solution.run()
+
+                        break
 
         else:
             data = _level_data.copy()
@@ -2981,32 +2838,75 @@ class Endless(Platformer):
                          display_desc=False, display_coords=display_coords,
                          display_percentage=display_percentage)
 
-    @property
-    def stretch(self):
-        return self.parameters.stretch
-    @property
-    def spikes(self):
-        return self.parameters.spikes
-    @property
-    def mode(self):
-        return self.parameters.mode
-    @property
-    def asterisks(self):
-        return self.parameters.asterisks
-    @property
-    def level(self):
-        return self.parameters.level
-
     def _restart(self):
 
-        """New, overwritten restart, because Endless has different
+        """New, overwritten restart, because RandomPlatformer has different
         args than Platformer in __init__."""
 
         self.__init__(
             self.parameters,
             icon=self.icon, debug=self.debug, _level_data=self._level_data,
-            display_coords=self.display_coords
+            display_coords=self.display_coords, display_percentage=self.display_percentage
         )
 
         self.start_time = perf_counter()
         self._prepare_game()
+
+class Endless(RandomPlatformer):
+
+    __slots__ = (
+        "level_number", "mode"
+    )
+
+    def __init__(self,
+                 mode: Literal[1, 2], level_number: int, *,
+                 icon: str="O", debug: Debug=Debug.NONE,
+                 _level_data: LevelData | None=None, display_coords: bool=False,
+                 display_percentage: bool=True
+                 ):
+
+        self.mode = mode
+        self.level_number = level_number
+
+        parameters = Endless.get_parameters(mode, level_number)
+        title = f"Level {level_number}"
+
+        super().__init__(
+            parameters,
+            title=title,
+            icon=icon,
+            debug=debug,
+            _level_data=_level_data,
+            display_coords=display_coords,
+            display_percentage=display_percentage
+        )
+
+    @staticmethod
+    def get_parameters(mode: Literal[1, 2], level_number: int):
+
+        stretch = 1 + 0.1 * (level_number - 1)
+        spikes = 7 + level_number
+
+        asterisks = 0 if mode == 1 else 9 + level_number
+
+        return GenerationParameters(
+            stretch,
+            min(spikes, Constants.X_LEN // 3),
+            min(asterisks, Constants.X_LEN // 2)
+        )
+
+    def _restart(self):
+
+        self.__init__(
+
+            self.mode, self.level_number,
+            icon=self.icon,
+            debug=self.debug,
+            _level_data=self._level_data,
+            display_coords=self.display_coords,
+            display_percentage=self.display_percentage
+        )
+
+        self.start_time = perf_counter()
+        self._prepare_game()
+

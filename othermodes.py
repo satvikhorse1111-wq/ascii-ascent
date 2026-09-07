@@ -4,6 +4,7 @@ from typing import Literal, TypeVar
 from clear import clear
 from plat import Endless, Platformer, Result, Status, GenerationParameters
 from time import sleep
+from itertools import count
 from utils import (
     LoadUtils,
     PaginateUtils,
@@ -78,28 +79,30 @@ class EndlessPlayer:
         self.display_coords = display_coords
         self.display_percentage = display_percentage
 
-        self.parameters = GenerationParameters.from_mode(mode)
-
     def play(self, initial_data: LevelData=None):
 
         clear()
 
         total_jumps = 0
 
-        first = True
-        while True:
+        for level_number in count(1):
 
-            if first:
-                endless = Endless(self.parameters, icon=self.icon,
-                                  _level_data=initial_data,
-                                  display_coords=self.display_coords,
-                                  display_percentage=self.display_percentage
+            if level_number == 1:
+                endless = Endless(
+                    self.mode,
+                    level_number,
+                    icon=self.icon,
+                    _level_data=initial_data,
+                    display_coords=self.display_coords,
+                    display_percentage=self.display_percentage
                                   )
-                first = False
             else:
-                endless = Endless(self.parameters, icon=self.icon,
-                                  display_coords=self.display_coords,
-                                  display_percentage=self.display_percentage
+                endless = Endless(
+                    self.mode,
+                    level_number,
+                    icon=self.icon,
+                    display_coords=self.display_coords,
+                    display_percentage=self.display_percentage
                                   )
 
             status, jumps = endless.play()
@@ -109,9 +112,7 @@ class EndlessPlayer:
             if status.result == Result.NONE:
                 break
 
-            self.parameters = next(self.parameters)
-
-        return self.parameters.level, total_jumps
+        return level_number, total_jumps
 
 class _EndlessMode:
 
@@ -119,8 +120,7 @@ class _EndlessMode:
 
         self.endless_mode = endless_mode
 
-        self.data = {
-            n: Endless(GenerationParameters.from_mode(n))._level_data.copy()
+        self.data = {n: Endless(n, 1)._level_data.copy()
             for n in (1, 2)
         }
 

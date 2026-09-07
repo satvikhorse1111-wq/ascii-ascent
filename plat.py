@@ -2577,6 +2577,11 @@ class MapGenerator:
         yields zeroes and ones, dictating the sequence of spikes
         efficiently to the generation function."""
 
+        if self.parameters.spikes == 0:
+
+            for _ in range(self.x_len):
+                yield 0
+
         spikes = self.parameters.spikes
 
         spikes_dist = self._ordered_partition_bounded(spikes, self.movement.FAST_X - 1)
@@ -2756,7 +2761,7 @@ class MapValidator:
         if solution is None:
             solution = Solution()
 
-        if len(visited) >= 200:
+        if len(visited) >= RandomPlatformer.MAX_NODES_EXPLORED:
             return Solution()
 
         for move in self.POSSIBLE_MOVES:
@@ -2799,6 +2804,10 @@ class RandomPlatformer(Platformer):
         "parameters",
     )
 
+    STRETCH_INCREMENT = 0.3
+    REJECTIONS = 10
+    MAX_NODES_EXPLORED = 30
+
     def __init__(self,
                  parameters: GenerationParameters, *,
                  title: str, icon: str="O", debug: Debug=Debug.NONE,
@@ -2818,7 +2827,8 @@ class RandomPlatformer(Platformer):
             map_gen = MapGenerator(parameters, self.move)
 
             with MapValidator(self, self.move) as validator:
-                while True:
+
+                for i in cycle(range(RandomPlatformer.REJECTIONS)):
 
                     game_map, start = map_gen.generate()
                     solution = validator.solution(game_map, start)
@@ -2830,6 +2840,14 @@ class RandomPlatformer(Platformer):
                             solution.run()
 
                         break
+
+                    if i == RandomPlatformer.REJECTIONS - 1:
+
+                        parameters.stretch -= RandomPlatformer.STRETCH_INCREMENT
+                        parameters.stretch = max(0.0, parameters.stretch)
+
+                        parameters.spikes -= 2
+                        parameters.spikes = max(0, parameters.spikes)
 
         else:
             data = _level_data.copy()
@@ -2884,16 +2902,15 @@ class Endless(RandomPlatformer):
     @staticmethod
     def get_parameters(mode: Literal[1, 2], level_number: int):
 
-        stretch = 1 + 0.1 * (level_number - 1)
-        spikes = 7 + level_number
+        stretch = min(1 + RandomPlatformer.STRETCH_INCREMENT * (level_number - 1), 10)
+        spikes = min(7 + level_number, Constants.X_LEN // 3)
 
-        asterisks = 0 if mode == 1 else 9 + level_number
+        if stretch > 6:
+            spikes -= round(2 * (stretch - 6))
 
-        return GenerationParameters(
-            stretch,
-            min(spikes, Constants.X_LEN // 3),
-            min(asterisks, Constants.X_LEN // 2)
-        )
+        asterisks = 0 if mode == 1 else min(9 + level_number, Constants.X_LEN // 2)
+
+        return GenerationParameters(stretch, spikes, asterisks)
 
     def _restart(self):
 
@@ -2909,4 +2926,3 @@ class Endless(RandomPlatformer):
 
         self.start_time = perf_counter()
         self._prepare_game()
-

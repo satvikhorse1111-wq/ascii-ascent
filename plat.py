@@ -2519,6 +2519,9 @@ class MapGenerator:
     into account generation and movement parameters when
     building the random map."""
 
+    Y_LEVEL = 4
+    SAMPLE_SCALE = 0.12
+
     def __init__(
             self,
             parameters: GenerationParameters,
@@ -2613,19 +2616,18 @@ class MapGenerator:
 
         game_map = GameMap.solid(" ", length=self.x_len, width=self.y_len)
 
-        y_level = 4
         noise_gen = PerlinNoise()
         spike_gen = self.spike_seq()
 
-        asterisks = sample(range(self.x_len), self.parameters.asterisks) if self.parameters.asterisks > 0 else []
+        asterisks = sample(range(1, self.x_len - 1), self.parameters.asterisks) if self.parameters.asterisks > 0 else []
         asterisks = set(asterisks)
 
         heights = deque(maxlen=self.movement.FAST_X)
 
         for x in range(self.x_len):
 
-            noise_value = noise_gen.noise(x * 0.12, y_level)
-            height = int(y_level + (noise_value * self.parameters.stretch))
+            noise_value = noise_gen.noise(x * MapGenerator.SAMPLE_SCALE, MapGenerator.Y_LEVEL)
+            height = int(MapGenerator.Y_LEVEL + (noise_value * self.parameters.stretch))
             height = max(1, min(height, self.y_len - 2))
 
             reachable = max(heights, default=height) + self.movement.Y
@@ -2812,7 +2814,7 @@ class RandomPlatformer(Platformer):
     MAX_NODES_EXPLORED = 30
 
     def __init__(self,
-                 parameters: GenerationParameters, *,
+                 parameters: GenerationParameters, fallback: LevelData, *,
                  title: str, icon: str="O", debug: Debug=Debug.NONE,
                  _level_data: LevelData | None=None, display_coords: bool=False,
                  display_percentage: bool=True):
@@ -2882,6 +2884,9 @@ class Endless(RandomPlatformer):
         "level_number", "mode"
     )
 
+    STRETCH_MAX = 10
+    SPIKE_TAPER = 6.0
+
     def __init__(self,
                  mode: Literal[1, 2], level_number: int, *,
                  icon: str="O", debug: Debug=Debug.NONE,
@@ -2897,6 +2902,7 @@ class Endless(RandomPlatformer):
 
         super().__init__(
             parameters,
+            fallback=ENDLESS_DATABASE[mode - 1],
             title=title,
             icon=icon,
             debug=debug,
@@ -2908,11 +2914,11 @@ class Endless(RandomPlatformer):
     @staticmethod
     def get_parameters(mode: Literal[1, 2], level_number: int):
 
-        stretch = min(1 + RandomPlatformer.STRETCH_INCREMENT * (level_number - 1), 10)
+        stretch = min(1 + RandomPlatformer.STRETCH_INCREMENT * (level_number - 1), Endless.STRETCH_MAX)
         spikes = min(7 + level_number, Constants.X_LEN // 3)
 
-        if stretch > 6:
-            spikes -= round(2 * (stretch - 6))
+        if stretch > Endless.SPIKE_TAPER:
+            spikes -= round(2 * (stretch - Endless.SPIKE_TAPER))
 
         asterisks = 0 if mode == 1 else min(9 + level_number, Constants.X_LEN // 2)
 

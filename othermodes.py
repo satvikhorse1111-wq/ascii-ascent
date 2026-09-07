@@ -12,7 +12,7 @@ from utils import (
     StringUtils,
     IOUtils
 )
-from maps import SHOWCASE_DATABASE, PUBLIC_DATABASE, PACKS, Constants
+from maps import SHOWCASE_DATABASE, PUBLIC_DATABASE, ENDLESS_DATABASE, PACKS, Constants
 from math import isnan
 from dataclasses import dataclass
 from maps import LevelData, LevelDatabase, PACK_RANGE
@@ -120,10 +120,6 @@ class _EndlessMode:
 
         self.endless_mode = endless_mode
 
-        self.data = {n: Endless(n, 1)._level_data.copy()
-            for n in (1, 2)
-        }
-
     def score_from_mode(self, mode):
 
         if mode == 1:
@@ -137,9 +133,9 @@ class _EndlessMode:
             "Choose mode using [a/d], [ENTER] to select, [x] to exit: "
         ]
 
-        lines.append(str(self.data[mode].map)[:-1])
+        lines.append(str(ENDLESS_DATABASE[mode - 1].map)[:-1])
         options = ["Spike Trials", "Mountain of Asterisks"]
-        for _mode in self.data:
+        for _mode, _ in enumerate(ENDLESS_DATABASE, 1):
 
             option = options[_mode - 1]
 
@@ -160,7 +156,7 @@ class _EndlessMode:
     def choose_mode(self):
 
         mode = 0
-        n = len(self.data)
+        n = len(ENDLESS_DATABASE)
 
         while True:
 
@@ -190,7 +186,7 @@ class _EndlessMode:
             score, jumps = EndlessPlayer(mode, self.endless_mode.icon,
                                          self.endless_mode.data.main_data.settings.display_coords,
                                          self.endless_mode.data.main_data.settings.display_percentage,
-                                         ).play(self.data[mode])
+                                         ).play(ENDLESS_DATABASE[mode - 1])
 
             if score > current_score:
 

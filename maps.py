@@ -1249,6 +1249,29 @@ PUBLIC = ['Gb!$D5tf*\\&;:Qo4]nBl<9S&89,5i2M+u76MR4iO&G.:j2OduN\n'
           'e93[><Z=iZ@3$S!XDEF[=pO@0SF@+[KV5("&!s[[0n=kJ`hgh4\n'
           'LaeS@q#5*[)V%Y_NL3>&qXRRq@*LDdj4']
 
+ENDLESS_MAPS = [
+        ('Gb"/d4\\rsL&3q0Hke[n.Y)uhDKW+8tM:.4a.Kklq&7Yt"F[u[-\n'
+        '.T5dk+CMsDj+"A>P0a8-\n'
+        "3Zt:R`6X'aGP8`;T%79+2`dS3&)@nIUT\\Kkcok/Xe*Jt]k`K7<\n"
+        'quJ%dgU.>0;EEmg4q/)b#\\G8mGu6^;M%7K5?Z>0G*t["\\30(7N\n'
+        "CbW:PhJ<[-3&K=gru-Dr@r.E\\EJO'bJQ8bU.]4rbs&_-\n"
+        'ZZW2op^GB,?pK&-\n'
+        "E^Z?t'?lTqfIk7%_2/!G&K;F.Ejll5O0n<^HHD+*>lhc;_R]<>\n"
+        '^k=96NL&"1:4^$")]T"Y4`uWg!63WrJQ!e,h*6j3\'0eSh@"\'10\n'
+        'T^h(7Gd"k<9WBVP`E%79nIAI#1.>Dp!qZ)ul]a='),
+        ('Gb"/d]hcO"&B,;[ke[n-\n'
+        '6e=j["X3.jhjmlB64aG00m:XYKiF/0+r-=C!W-\n'
+        '^Rs!K<9#n7/:TG+\\"r@H.cHbTAo^0c;7=VKX]#Fe5&"W*%gfK;\n'
+        'mSe*K+ACbr!4X=e/@gfBg!;gD0fP[g%V+D`=[-\n'
+        'nj"s0*0ZDd3EKlcn43KEDH]%\'GJFpMV%#=-\n'
+        'lD+"IrP`j<%+&/4<YEJMI!\'HY>Lfd//Kebjk?^Sl\'E=Z2b,>Zm\n'
+        'o.1LeS&-\n'
+        's<U7?qT2hMKCU7Br58)K?q#ekap]iAWQ37R^!4h"%H_,[PE<Fr\n'
+        'J,h_;(?5*j$+f+.N1s4VO/H>KL)G,2m;!oD4\\Eee/E(_tghZsZ\n'
+        'iMem?+%;_NuH=2G3j^<=F&9<DY?H@^p243g1-\n'
+        'CE!`<3Uqn[.=Vap:f#')
+]
+
 # --- Ranges ---
 
 """These are range objects that define different parts of the 
@@ -2961,3 +2984,4 @@ class LevelDatabase:
 GLOBAL_DATABASE = LevelDatabase.from_range(GLOBAL_RANGE)
 SHOWCASE_DATABASE = LevelDatabase.from_save_strs(SHOWCASE)
 PUBLIC_DATABASE = LevelDatabase.from_save_strs(PUBLIC)
+ENDLESS_DATABASE = LevelDatabase.from_save_strs(ENDLESS_MAPS)

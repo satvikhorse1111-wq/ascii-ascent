@@ -12,9 +12,10 @@ from itertools import cycle, pairwise
 from utils import PerlinNoise, IOUtils
 from sys import stdout
 from maps import (GameMap, MultiMap, LevelData, C, FrozenC, Coordinates,
-                  InfoMsgs, MemoryEfficientInfoMsgs, Constants, MapCharset)
+                  InfoMsgs, MemoryEfficientInfoMsgs, Constants, MapCharset,
+                  ENDLESS_DATABASE)
 from textwrap import shorten, wrap
-from dataclasses import dataclass, astuple
+from dataclasses import dataclass, astuple, replace
 # import logging # `Log
 
 """<plat.py> Reference:
@@ -2582,6 +2583,8 @@ class MapGenerator:
             for _ in range(self.x_len):
                 yield 0
 
+            return
+
         spikes = self.parameters.spikes
 
         spikes_dist = self._ordered_partition_bounded(spikes, self.movement.FAST_X - 1)
@@ -2844,7 +2847,10 @@ class RandomPlatformer(Platformer):
                     if i == RandomPlatformer.REJECTIONS - 1:
 
                         parameters.stretch -= RandomPlatformer.STRETCH_INCREMENT
-                        parameters.stretch = max(0.0, parameters.stretch)
+
+                        if parameters.stretch <= 1:
+                            data = replace(ENDLESS_DATABASE[parameters.asterisks > 0], title=title)
+                            break
 
                         parameters.spikes -= 2
                         parameters.spikes = max(0, parameters.spikes)
